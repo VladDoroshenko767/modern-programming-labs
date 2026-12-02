@@ -4,7 +4,7 @@ using OnlineStore.Domain.ValueObjects;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-Console.WriteLine("=== Lab 2: Online Store (OOP) ===\n");
+Console.WriteLine("=== Lab 3: Modern C# (Online Store) ===\n");
 
 var customer = new Customer
 {
@@ -13,53 +13,83 @@ var customer = new Customer
     Address = new Address("Kyiv", "Khreshchatyk", "22", "01001"),
     PhoneNumber = "+380501234567"
 };
-var laptop = new Product("Laptop", 28500m);
-var mouse = new Product("Mouse", 650m);
-var cable = new Product("USB Cable", 150m);
-
-var firstOrder = new Order(customer);
-firstOrder.AddItem(laptop, 1);
-firstOrder.AddItem(mouse, 2);
-firstOrder.AddItem(cable, 3);
-Console.WriteLine($"Created: {firstOrder}");
-foreach (var item in firstOrder.Items)
-    Console.WriteLine($"   {item}");
-
-firstOrder.RemoveItem(cable);
-Console.WriteLine($"\nAfter removing the cable: {firstOrder}");
-
-var secondOrder = new Order(customer);
-secondOrder.AddItem(cable, 4);
-secondOrder.AddItem(mouse, 1);
-Console.WriteLine($"Created: {secondOrder}");
-
-Console.WriteLine("\n--- Polymorphism: different payment methods ---");
-IPaymentMethod[] methods =
-[
-    new CardPayment("4111111111111111"),
-    new BankTransferPayment("UA213223130000026007233566001")
-];
-Order[] orders = [firstOrder, secondOrder];
-
-for (var i = 0; i < orders.Length; i++)
+var customerWithoutPhone = new Customer
 {
-    IPaymentMethod method = methods[i];
-    orders[i].Pay(method);
-    Console.WriteLine($"{method.Name,-13} -> {orders[i]}");
+    Name = "Dmytro Kovalenko",
+    Email = "dmytro.kovalenko@example.com",
+    Address = new Address("Lviv", "Svobody Avenue", "7", "79000")
+};
+
+Console.WriteLine("--- Customers: required, init, nullable PhoneNumber ---");
+foreach (var c in new[] { customer, customerWithoutPhone })
+{
+    Console.WriteLine($"{c} | {c.Address}");
+    Console.WriteLine($"   Phone: {c.PhoneNumber ?? "(not provided)"}");
 }
 
-Console.WriteLine("\n--- Business rules ---");
-Try(() => firstOrder.Pay(methods[0]));
+Console.WriteLine("\n--- Records: value equality ---");
+var addressA = new Address("Kyiv", "Khreshchatyk", "22", "01001");
+var addressB = new Address("Kyiv", "Khreshchatyk", "22", "01001");
+Console.WriteLine($"Address == Address: {addressA == addressB}, same object: {ReferenceEquals(addressA, addressB)}");
+Console.WriteLine($"Customer addresses equal: {customer.Address == customerWithoutPhone.Address}");
 
-var thirdOrder = new Order(customer);
-thirdOrder.AddItem(mouse, 1);
-thirdOrder.Cancel();
-Try(() => thirdOrder.Pay(methods[1]));
-Try(() => firstOrder.AddItem(cable, 1));
-Try(() => thirdOrder.AddItem(cable, -1));
+var cable = new Product("USB Cable", 150m);
+var mouse = new Product("Mouse", 650m);
+var headphones = new Product("Headphones", 2400m);
+var laptop = new Product("Laptop", 28500m);
+var card = new CardPayment("4111111111111111");
 
-IReadOnlyCollection<OrderItem> readOnlyItems = firstOrder.Items;
-Console.WriteLine($"\nItems are exposed as IReadOnlyCollection: {readOnlyItems.Count} items can be read, but there is no Add or Remove.");
+Console.WriteLine("\n--- Order category: relational patterns ---");
+(string Name, Product Product, int Quantity)[] samples =
+[
+    ("one cable", cable, 1),
+    ("two mice", mouse, 2),
+    ("one laptop", laptop, 1)
+];
+foreach (var (name, product, quantity) in samples)
+{
+    var order = new Order(customer);
+    order.AddItem(product, quantity);
+    Console.WriteLine($"{name,-10} total {order.Total,9:0.00} UAH -> {order.GetOrderCategory()}");
+}
+
+Console.WriteLine("\n--- Status lifecycle: switch expression ---");
+var lifecycle = new Order(customer);
+lifecycle.AddItem(headphones, 1);
+PrintStatus(lifecycle);
+lifecycle.Pay(card);
+PrintStatus(lifecycle);
+lifecycle.Ship();
+PrintStatus(lifecycle);
+lifecycle.Deliver();
+PrintStatus(lifecycle);
+
+var cancelled = new Order(customer);
+cancelled.AddItem(mouse, 1);
+cancelled.Cancel();
+PrintStatus(cancelled);
+
+Console.WriteLine("\n--- Delivery option: property pattern (Paid + Total >= 2000) ---");
+var big = new Order(customer);
+big.AddItem(headphones, 1);
+var small = new Order(customer);
+small.AddItem(mouse, 1);
+Console.WriteLine($"Unpaid, 2400 UAH   -> {big.GetDeliveryDescription()}");
+big.Pay(card);
+small.Pay(card);
+Console.WriteLine($"Paid,   2400 UAH   -> {big.GetDeliveryDescription()} (HasFreeDelivery: {big.HasFreeDelivery})");
+Console.WriteLine($"Paid,    650 UAH   -> {small.GetDeliveryDescription()} (HasFreeDelivery: {small.HasFreeDelivery})");
+big.Ship();
+Console.WriteLine($"Shipped            -> {big.GetDeliveryDescription()}");
+Console.WriteLine($"Cancelled          -> {cancelled.GetDeliveryDescription()}");
+
+Console.WriteLine("\n--- Rules ---");
+Try(() => big.Cancel());
+Try(() => cancelled.Ship());
+Try(() => lifecycle.Pay(card));
+
+static void PrintStatus(Order order) =>
+    Console.WriteLine($"{order.Status,-9} -> {order.GetStatusDescription()}");
 
 static void Try(Action action)
 {
