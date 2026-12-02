@@ -28,7 +28,16 @@ public class OrderService
     {
         ArgumentNullException.ThrowIfNull(order);
 
-        order.Pay(method, discountPolicy);
+        try
+        {
+            order.Pay(method, discountPolicy);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            _logger($"Payment of order #{order.Number} failed: {ex.Message}");
+            throw;
+        }
+
         var amount = order.AmountPaid.GetValueOrDefault();
         _logger($"Order #{order.Number} paid with {method.Name}: {amount:0.00} UAH");
 

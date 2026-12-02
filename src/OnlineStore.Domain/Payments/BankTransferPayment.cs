@@ -13,7 +13,11 @@ public class BankTransferPayment : IPaymentMethod
         if (string.IsNullOrWhiteSpace(iban))
             throw new ArgumentException("IBAN cannot be empty.", nameof(iban));
 
-        Iban = iban.Trim();
+        var normalized = iban.Replace(" ", string.Empty).ToUpperInvariant();
+        if (normalized.Length != 29 || !normalized.StartsWith("UA", StringComparison.Ordinal))
+            throw new ArgumentException("IBAN must start with UA and contain 29 characters.", nameof(iban));
+
+        Iban = normalized;
     }
 
     public void Pay(decimal amount)

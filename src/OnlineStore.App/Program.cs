@@ -1,98 +1,161 @@
 using OnlineStore.App.Data;
+using OnlineStore.App.Input;
 using OnlineStore.Domain.Discounts;
 using OnlineStore.Domain.Entities;
+using OnlineStore.Domain.Exceptions;
 using OnlineStore.Domain.Extensions;
 using OnlineStore.Domain.Payments;
-using OnlineStore.Domain.Rules;
 using OnlineStore.Domain.Services;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-Console.WriteLine("=== Lab 5: Delegates, Lambda, Events and Extensions (Online Store) ===\n");
+Console.WriteLine("=== Lab 6: Validation and Exceptions (Online Store) ===\n");
 
-Action<string> logger = message => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-
-Console.WriteLine("--- Func<decimal, decimal>: discount policies for a 5000 UAH order ---");
-var policies = new Dictionary<string, Func<decimal, decimal>>
-{
-    ["NoDiscount"] = DiscountPolicies.NoDiscount,
-    ["10PercentDiscount"] = DiscountPolicies.TenPercentDiscount,
-    ["20PercentDiscount"] = DiscountPolicies.TwentyPercentDiscount,
-    ["Black Friday (-500 UAH)"] = total => total - 500m
-};
-foreach (var (name, policy) in policies)
-    Console.WriteLine($"{name,-25} {policy(5000m),9:0.00} UAH");
+Action<string> logger = message => Console.WriteLine($"   [{DateTime.Now:HH:mm:ss}] {message}");
 
 var orderService = new OrderService(logger);
-var notifications = new NotificationService(text => Console.WriteLine($"   {text}"));
-var auditLog = new LoggingService(text => Console.WriteLine($"   {text}"));
-
-orderService.OrderPaid += notifications.Handle;
-orderService.OrderPaid += auditLog.Handle;
+var orderPaidCount = 0;
+orderService.OrderPaid += (_, _) => orderPaidCount++;
 
 var products = StoreTestData.CreateProducts();
 var customer = StoreTestData.CreateCustomers()[0];
-var laptop = products[0];
 var mouse = products[3];
 var cable = products[5];
 var card = new CardPayment("4111111111111111");
-var transfer = new BankTransferPayment("UA213223130000026007233566001");
 
-Console.WriteLine("\n--- Action<string> logger inside domain operations ---");
-var firstOrder = new Order(customer);
-orderService.AddItem(firstOrder, laptop, 1);
-orderService.AddItem(firstOrder, mouse, 2);
+var order = new Order(customer);
 
-Console.WriteLine("\n--- Event OrderPaid: two subscribers (NotificationService, LoggingService) ---");
-orderService.PayOrder(firstOrder, card, DiscountPolicies.TenPercentDiscount);
+Console.WriteLine("--- Scripted operations: valid and invalid ---\n");
 
-var secondOrder = new Order(customer);
-orderService.AddItem(secondOrder, cable, 3);
-orderService.PayOrder(secondOrder, transfer, DiscountPolicies.NoDiscount);
+Execute(order, "AddItem(Mouse, quantity = 1)  [valid]",
+    () => orderService.AddItem(order, mouse, 1));
 
-Console.WriteLine($"\nNotifications sent: {notifications.Notifications.Count}, audit entries: {auditLog.Entries.Count}");
+Execute(order, "AddItem(USB Cable, quantity = 2)  [valid]",
+    () => orderService.AddItem(order, cable, 2));
 
-Console.WriteLine("\n--- A discount policy that returns an invalid amount is rejected, no event is raised ---");
-var thirdOrder = new Order(customer);
-orderService.AddItem(thirdOrder, mouse, 1);
-Try(() => orderService.PayOrder(thirdOrder, card, total => 0m));
-Console.WriteLine($"Order status: {thirdOrder.Status}, notifications: {notifications.Notifications.Count}");
+Execute(order, "AddItem(Mouse, quantity = -2)  [negative quantity]",
+    () => orderService.AddItem(order, mouse, -2));
 
-Console.WriteLine("\n--- Unsubscribe with -= ---");
-orderService.OrderPaid -= auditLog.Handle;
-orderService.PayOrder(thirdOrder, card, DiscountPolicies.TwentyPercentDiscount);
-Console.WriteLine($"Notifications sent: {notifications.Notifications.Count}, audit entries: {auditLog.Entries.Count} (audit no longer notified)");
+Execute(order, "Create Product with an empty name  [empty value]",
+    () => _ = new Product("   ", 100m));
 
-Console.WriteLine("\n--- Lifecycle operations with logger ---");
-orderService.ShipOrder(firstOrder);
-orderService.DeliverOrder(firstOrder);
-orderService.CancelOrder(new Order(customer));
-Try(() => orderService.CancelOrder(firstOrder));
+Execute(order, "Create Product(\"Cable\", price = 0)  [price must be positive]",
+    () => _ = new Product("Cable", 0m));
 
-Console.WriteLine("\n--- Extension methods and extension block ---");
-foreach (var order in new[] { firstOrder, secondOrder, thirdOrder })
+Execute(order, "Create CardPayment(\"1234\")  [invalid card number]",
+    () => _ = new CardPayment("1234"));
+
+Execute(order, "PayOrder(card, 10% discount)  [valid]",
+    () => orderService.PayOrder(order, card, DiscountPolicies.TenPercentDiscount));
+
+Execute(order, "PayOrder(card)  [repeated payment]",
+    () => orderService.PayOrder(order, card, DiscountPolicies.NoDiscount));
+
+Execute(order, "AddItem(Mouse, quantity = 1)  [changing a paid order]",
+    () => orderService.AddItem(order, mouse, 1));
+
+var cancelledOrder = new Order(customer);
+cancelledOrder.AddItem(mouse, 1);
+
+Execute(cancelledOrder, "CancelOrder()  [valid]",
+    () => orderService.CancelOrder(cancelledOrder));
+
+Execute(cancelledOrder, "PayOrder(card)  [paying a cancelled order]",
+    () => orderService.PayOrder(cancelledOrder, card, DiscountPolicies.NoDiscount));
+
+var emptyOrder = new Order(customer);
+
+Execute(emptyOrder, "PayOrder(card)  [paying an empty order]",
+    () => orderService.PayOrder(emptyOrder, card, DiscountPolicies.NoDiscount));
+
+Console.WriteLine("--- TryParse: parsing text input without exceptions ---\n");
+(string? Product, string? Quantity)[] inputs = [("2", "3"), ("abc", "3"), ("2", ""), ("2", "-1"), ("99", "1"), ("1", "2.5")];
+foreach (var (productText, quantityText) in inputs)
 {
-    Console.WriteLine(order.GetSummary());
-    Console.WriteLine($"   IsLargeOrder: {order.IsLargeOrder()}, total units (C# 14 extension property): {order.TotalUnits}, amount paid: {order.AmountPaid:0.00} UAH");
+    var productOk = InputParser.TryParseProductNumber(productText, products.Count, out var productIndex, out var productError);
+    var quantityOk = InputParser.TryParseQuantity(quantityText, out var quantity, out var quantityError);
+
+    var result = (productOk, quantityOk) switch
+    {
+        (true, true) => $"OK: {products[productIndex].Name} x{quantity}",
+        (false, _) => $"Error: {productError}",
+        _ => $"Error: {quantityError}"
+    };
+    Console.WriteLine($"Input product='{productText}', quantity='{quantityText}' -> {result}");
 }
 
-Console.WriteLine("\n--- Predicate<Order>: List.FindAll with the lab 4 test data ---");
-var allOrders = StoreTestData.CreateOrders(products, StoreTestData.CreateCustomers()).ToList();
-var largeOrders = allOrders.FindAll(OrderRules.LargeOrder);
-Console.WriteLine($"Large orders (Total >= 5000): {largeOrders.Count} of {allOrders.Count}");
-foreach (var order in largeOrders)
-    Console.WriteLine($"   {order.GetSummary()}");
-Console.WriteLine($"Same count via LINQ and extension method: {allOrders.Count(order => order.IsLargeOrder())}");
-
-static void Try(Action action)
+Console.WriteLine("\n--- Price input with TryParse ---\n");
+foreach (var priceText in new[] { "199.90", "199,90", "abc", "-5" })
 {
+    var ok = InputParser.TryParsePrice(priceText, out var price, out var priceError);
+    Console.WriteLine($"Input '{priceText}' -> {(ok ? $"OK: {price:0.00} UAH" : $"Error: {priceError}")}");
+}
+
+Console.WriteLine("\n--- Interactive cart (press Enter on an empty product number to exit) ---\n");
+for (var i = 0; i < 5; i++)
+    Console.WriteLine($"   {i + 1}. {products[i]}");
+Console.WriteLine();
+
+var cart = new Order(customer);
+while (true)
+{
+    Console.Write("Product number: ");
+    var productInput = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(productInput))
+        break;
+
+    Console.Write("Quantity: ");
+    var quantityInput = Console.ReadLine();
+
+    if (!InputParser.TryParseProductNumber(productInput, 5, out var productIndex, out var productError))
+    {
+        Console.WriteLine($"Input error: {productError}\n");
+        continue;
+    }
+
+    if (!InputParser.TryParseQuantity(quantityInput, out var quantity, out var quantityError))
+    {
+        Console.WriteLine($"Input error: {quantityError}\n");
+        continue;
+    }
+
+    Execute(cart, $"AddItem({products[productIndex].Name}, quantity = {quantity})",
+        () => orderService.AddItem(cart, products[productIndex], quantity));
+}
+
+Console.WriteLine($"Cart: {cart.GetSummary()}");
+Console.WriteLine("Goodbye.");
+
+void Execute(Order target, string operation, Action action)
+{
+    Console.WriteLine($"Operation: {operation}");
+    var paidBefore = orderPaidCount;
+
     try
     {
         action();
-        Console.WriteLine("Unexpected: operation was allowed.");
+        Console.WriteLine("Result: success");
     }
-    catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+    catch (DomainRuleViolationException ex)
     {
-        Console.WriteLine($"Rejected: {ex.Message}");
+        Console.WriteLine($"Error ({ex.GetType().Name}, rule {ex.RuleName}): {ex.Message}");
+    }
+    catch (ArgumentOutOfRangeException ex)
+    {
+        Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
+    }
+    catch (ArgumentException ex)
+    {
+        Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
+    }
+    catch (InvalidOperationException ex)
+    {
+        Console.WriteLine($"Error ({ex.GetType().Name}): {ex.Message}");
+    }
+    finally
+    {
+        Console.WriteLine($"Order status: {target.Status}");
+        Console.WriteLine($"Order items count: {target.Items.Count}");
+        Console.WriteLine($"OrderPaid raised: {orderPaidCount - paidBefore} time(s)\n");
     }
 }
