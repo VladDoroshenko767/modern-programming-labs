@@ -1,0 +1,82 @@
+using OnlineStore.Domain.Payments;
+
+namespace OnlineStore.Domain.Entities;
+
+public class Order
+{
+    private static int _lastNumber;
+
+    private readonly List<OrderItem> _items = [];
+
+    public Guid Id { get; } = Guid.NewGuid();
+    public int Number { get; } = Interlocked.Increment(ref _lastNumber);
+    public Customer Customer { get; }
+    public OrderStatus Status { get; private set; } = OrderStatus.Created;
+
+    public IReadOnlyCollection<OrderItem> Items => _items;
+
+    public decimal Total => _items.Sum(item => item.Total);
+
+    public Order(Customer customer)
+    {
+        ArgumentNullException.ThrowIfNull(customer);
+        Customer = customer;
+    }
+
+    public void AddItem(Product product, int quantity)
+    {
+        ArgumentNullException.ThrowIfNull(product);
+        if (quantity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(quantity), "Quantity must be greater than zero.");
+        EnsureItemsCanBeChanged();
+
+        var index = _items.FindIndex(item => item.Product == product);
+        if (index >= 0)
+            _items[index] = new OrderItem(product, _items[index].Quantity + quantity);
+        else
+            _items.Add(new OrderItem(product, quantity));
+    }
+
+    public void RemoveItem(Product product)
+    {
+        ArgumentNullException.ThrowIfNull(product);
+        EnsureItemsCanBeChanged();
+
+        var index = _items.FindIndex(item => item.Product == product);
+        if (index < 0)
+            throw new InvalidOperationException($"Product '{product.Name}' is not in the order.");
+
+        _items.RemoveAt(index);
+    }
+
+    public void Pay(IPaymentMethod method)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+
+        if (Status == OrderStatus.Paid)
+            throw new InvalidOperationException("Order is already paid.");
+        if (Status == OrderStatus.Cancelled)
+            throw new InvalidOperationException("Cancelled order cannot be paid.");
+        if (_items.Count == 0)
+            throw new InvalidOperationException("Cannot pay an empty order.");
+
+        method.Pay(Total);
+        Status = OrderStatus.Paid;
+    }
+
+    public void Cancel()
+    {
+        if (Status == OrderStatus.Cancelled)
+            throw new InvalidOperationException("Order is already cancelled.");
+
+        Status = OrderStatus.Cancelled;
+    }
+
+    private void EnsureItemsCanBeChanged()
+    {
+        if (Status != OrderStatus.Created)
+            throw new InvalidOperationException("Items can be changed only in a new order.");
+    }
+
+    public override string ToString() => $"Order #{Number} | {Customer.Name} | {Status} | {Total:0.00} UAH";
+}
