@@ -1,4 +1,5 @@
 using OnlineStore.Domain.Discounts;
+using OnlineStore.Domain.Exceptions;
 using OnlineStore.Domain.Payments;
 
 namespace OnlineStore.Domain.Entities;
@@ -60,7 +61,7 @@ public class Order
         ArgumentNullException.ThrowIfNull(discountPolicy);
 
         if (Status is OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Delivered)
-            throw new InvalidOperationException("Order is already paid.");
+            throw new DomainRuleViolationException(DomainRuleNames.OrderAlreadyPaid, "Order is already paid.");
         if (Status == OrderStatus.Cancelled)
             throw new InvalidOperationException("Cancelled order cannot be paid.");
         if (_items.Count == 0)
