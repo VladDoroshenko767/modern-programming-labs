@@ -13,7 +13,11 @@ public class CardPayment : IPaymentMethod
         if (string.IsNullOrWhiteSpace(cardNumber))
             throw new ArgumentException("Card number cannot be empty.", nameof(cardNumber));
 
-        CardNumber = cardNumber.Trim();
+        var digits = cardNumber.Replace(" ", string.Empty);
+        if (digits.Length != 16 || !digits.All(char.IsDigit))
+            throw new ArgumentException("Card number must contain exactly 16 digits.", nameof(cardNumber));
+
+        CardNumber = digits;
     }
 
     public void Pay(decimal amount)
