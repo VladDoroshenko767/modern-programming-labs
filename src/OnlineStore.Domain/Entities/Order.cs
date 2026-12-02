@@ -1,3 +1,4 @@
+using OnlineStore.Domain.Discounts;
 using OnlineStore.Domain.Payments;
 
 namespace OnlineStore.Domain.Entities;
@@ -12,6 +13,7 @@ public class Order
     public int Number { get; } = Interlocked.Increment(ref _lastNumber);
     public Customer Customer { get; }
     public OrderStatus Status { get; private set; } = OrderStatus.Created;
+    public decimal? AmountPaid { get; private set; }
 
     public IReadOnlyCollection<OrderItem> Items => _items;
 
@@ -49,9 +51,13 @@ public class Order
         _items.RemoveAt(index);
     }
 
-    public void Pay(IPaymentMethod method)
+    public void Pay(IPaymentMethod method) =>
+        Pay(method, DiscountPolicies.NoDiscount);
+
+    public void Pay(IPaymentMethod method, Func<decimal, decimal> discountPolicy)
     {
         ArgumentNullException.ThrowIfNull(method);
+        ArgumentNullException.ThrowIfNull(discountPolicy);
 
         if (Status is OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Delivered)
             throw new InvalidOperationException("Order is already paid.");
@@ -60,7 +66,12 @@ public class Order
         if (_items.Count == 0)
             throw new InvalidOperationException("Cannot pay an empty order.");
 
-        method.Pay(Total);
+        var amount = discountPolicy(Total);
+        if (amount <= 0 || amount > Total)
+            throw new ArgumentOutOfRangeException(nameof(discountPolicy), "Discount policy returned an invalid amount.");
+
+        method.Pay(amount);
+        AmountPaid = amount;
         Status = OrderStatus.Paid;
     }
 
