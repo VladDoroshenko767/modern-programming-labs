@@ -53,7 +53,7 @@ public class Order
     {
         ArgumentNullException.ThrowIfNull(method);
 
-        if (Status == OrderStatus.Paid)
+        if (Status is OrderStatus.Paid or OrderStatus.Shipped or OrderStatus.Delivered)
             throw new InvalidOperationException("Order is already paid.");
         if (Status == OrderStatus.Cancelled)
             throw new InvalidOperationException("Cancelled order cannot be paid.");
@@ -64,10 +64,26 @@ public class Order
         Status = OrderStatus.Paid;
     }
 
+    public void Ship()
+    {
+        if (Status != OrderStatus.Paid)
+            throw new InvalidOperationException($"Only a paid order can be shipped, but the order is {Status}.");
+
+        Status = OrderStatus.Shipped;
+    }
+
+    public void Deliver()
+    {
+        if (Status != OrderStatus.Shipped)
+            throw new InvalidOperationException($"Only a shipped order can be delivered, but the order is {Status}.");
+
+        Status = OrderStatus.Delivered;
+    }
+
     public void Cancel()
     {
-        if (Status == OrderStatus.Cancelled)
-            throw new InvalidOperationException("Order is already cancelled.");
+        if (Status is not (OrderStatus.Created or OrderStatus.Paid))
+            throw new InvalidOperationException($"Cannot cancel an order in status {Status}.");
 
         Status = OrderStatus.Cancelled;
     }
