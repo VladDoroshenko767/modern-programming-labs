@@ -1,83 +1,98 @@
 using OnlineStore.App.Data;
+using OnlineStore.Domain.Discounts;
 using OnlineStore.Domain.Entities;
-using OnlineStore.Domain.Repositories;
-using OnlineStore.Domain.Statistics;
+using OnlineStore.Domain.Extensions;
+using OnlineStore.Domain.Payments;
+using OnlineStore.Domain.Rules;
+using OnlineStore.Domain.Services;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-Console.WriteLine("=== Lab 4: Collections, Generics and LINQ (Online Store) ===\n");
+Console.WriteLine("=== Lab 5: Delegates, Lambda, Events and Extensions (Online Store) ===\n");
 
-var products = new InMemoryRepository<Product>();
-foreach (var product in StoreTestData.CreateProducts())
-    products.Add(product);
+Action<string> logger = message => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
 
-var customers = new InMemoryRepository<Customer>();
-foreach (var customer in StoreTestData.CreateCustomers())
-    customers.Add(customer);
-
-var orders = new InMemoryRepository<Order>();
-foreach (var order in StoreTestData.CreateOrders(products.GetAll().ToList(), customers.GetAll().ToList()))
-    orders.Add(order);
-
-Console.WriteLine($"Products in repository: {products.Count}");
-Console.WriteLine($"Customers in repository: {customers.Count}");
-Console.WriteLine($"Orders in repository: {orders.Count}");
-
-var all = orders.GetAll();
-
-Console.WriteLine("\n1. Orders with Total > 1000 (Where):");
-foreach (var order in OrderStatistics.GetOrdersAbove(all, 1000m))
-    Console.WriteLine($"   {Describe(order)}");
-
-Console.WriteLine("\n2. Top 5 most expensive orders (OrderByDescending + Take):");
-foreach (var order in OrderStatistics.GetTopByTotal(all, 5))
-    Console.WriteLine($"   {Describe(order)}");
-
-Console.WriteLine($"\n3. Total sales of paid, shipped and delivered orders (Sum): {OrderStatistics.GetTotalSales(all):0.00} UAH");
-
-Console.WriteLine($"\n4. Average order value of the same orders (Average): {OrderStatistics.GetAverageOrderValue(all):0.00} UAH");
-
-Console.WriteLine("\n5. Orders count per customer (GroupBy):");
-foreach (var item in OrderStatistics.GetOrdersCountByCustomer(all))
-    Console.WriteLine($"   {item.CustomerName,-18} {item.OrdersCount,3}");
-
-var productsInOrders = OrderStatistics.GetProductsInOrders(all);
-Console.WriteLine($"\n6. Products used in all orders (SelectMany): {productsInOrders.Count}");
-Console.WriteLine($"   {string.Join(", ", productsInOrders.Select(p => p.Name))}");
-
-Console.WriteLine("\n7. Top 3 products by sold quantity:");
-foreach (var item in OrderStatistics.GetTopProductsByQuantity(all, 3))
-    Console.WriteLine($"   {item.ProductName,-12} {item.UnitsSold,4} units");
-
-Console.WriteLine("\n8. Customers who spent more than 5000 UAH:");
-foreach (var item in OrderStatistics.GetCustomersWhoSpentMoreThan(all, 5000m))
-    Console.WriteLine($"   {item.CustomerName,-18} {item.TotalSpent,10:0.00} UAH");
-
-Console.WriteLine($"\n9. Is there an order above 10000 UAH? (Any): {OrderStatistics.HasOrderAbove(all, 10000m)}");
-Console.WriteLine($"   Do all orders have items? (All): {OrderStatistics.AllOrdersHaveItems(all)}");
-
-Console.WriteLine("\n10. Dictionary CustomerId -> total spent (ToDictionary):");
-var spentByCustomer = OrderStatistics.GetTotalSpentByCustomer(all);
-foreach (var (customerId, total) in spentByCustomer.OrderByDescending(pair => pair.Value))
+Console.WriteLine("--- Func<decimal, decimal>: discount policies for a 5000 UAH order ---");
+var policies = new Dictionary<string, Func<decimal, decimal>>
 {
-    var name = customers.GetAll().First(c => c.Id == customerId).Name;
-    Console.WriteLine($"   [{customerId}] {name,-18} = {total,10:0.00} UAH");
+    ["NoDiscount"] = DiscountPolicies.NoDiscount,
+    ["10PercentDiscount"] = DiscountPolicies.TenPercentDiscount,
+    ["20PercentDiscount"] = DiscountPolicies.TwentyPercentDiscount,
+    ["Black Friday (-500 UAH)"] = total => total - 500m
+};
+foreach (var (name, policy) in policies)
+    Console.WriteLine($"{name,-25} {policy(5000m),9:0.00} UAH");
+
+var orderService = new OrderService(logger);
+var notifications = new NotificationService(text => Console.WriteLine($"   {text}"));
+var auditLog = new LoggingService(text => Console.WriteLine($"   {text}"));
+
+orderService.OrderPaid += notifications.Handle;
+orderService.OrderPaid += auditLog.Handle;
+
+var products = StoreTestData.CreateProducts();
+var customer = StoreTestData.CreateCustomers()[0];
+var laptop = products[0];
+var mouse = products[3];
+var cable = products[5];
+var card = new CardPayment("4111111111111111");
+var transfer = new BankTransferPayment("UA213223130000026007233566001");
+
+Console.WriteLine("\n--- Action<string> logger inside domain operations ---");
+var firstOrder = new Order(customer);
+orderService.AddItem(firstOrder, laptop, 1);
+orderService.AddItem(firstOrder, mouse, 2);
+
+Console.WriteLine("\n--- Event OrderPaid: two subscribers (NotificationService, LoggingService) ---");
+orderService.PayOrder(firstOrder, card, DiscountPolicies.TenPercentDiscount);
+
+var secondOrder = new Order(customer);
+orderService.AddItem(secondOrder, cable, 3);
+orderService.PayOrder(secondOrder, transfer, DiscountPolicies.NoDiscount);
+
+Console.WriteLine($"\nNotifications sent: {notifications.Notifications.Count}, audit entries: {auditLog.Entries.Count}");
+
+Console.WriteLine("\n--- A discount policy that returns an invalid amount is rejected, no event is raised ---");
+var thirdOrder = new Order(customer);
+orderService.AddItem(thirdOrder, mouse, 1);
+Try(() => orderService.PayOrder(thirdOrder, card, total => 0m));
+Console.WriteLine($"Order status: {thirdOrder.Status}, notifications: {notifications.Notifications.Count}");
+
+Console.WriteLine("\n--- Unsubscribe with -= ---");
+orderService.OrderPaid -= auditLog.Handle;
+orderService.PayOrder(thirdOrder, card, DiscountPolicies.TwentyPercentDiscount);
+Console.WriteLine($"Notifications sent: {notifications.Notifications.Count}, audit entries: {auditLog.Entries.Count} (audit no longer notified)");
+
+Console.WriteLine("\n--- Lifecycle operations with logger ---");
+orderService.ShipOrder(firstOrder);
+orderService.DeliverOrder(firstOrder);
+orderService.CancelOrder(new Order(customer));
+Try(() => orderService.CancelOrder(firstOrder));
+
+Console.WriteLine("\n--- Extension methods and extension block ---");
+foreach (var order in new[] { firstOrder, secondOrder, thirdOrder })
+{
+    Console.WriteLine(order.GetSummary());
+    Console.WriteLine($"   IsLargeOrder: {order.IsLargeOrder()}, total units (C# 14 extension property): {order.TotalUnits}, amount paid: {order.AmountPaid:0.00} UAH");
 }
 
-Console.WriteLine("\n--- Repository.Remove ---");
-var created = all.First(o => o.Status == OrderStatus.Created);
-Console.WriteLine($"Before: {orders.Count} orders");
-Console.WriteLine($"Removed order #{created.Number} ({created.Status}): {orders.Remove(created)}");
-Console.WriteLine($"After: {orders.Count} orders");
+Console.WriteLine("\n--- Predicate<Order>: List.FindAll with the lab 4 test data ---");
+var allOrders = StoreTestData.CreateOrders(products, StoreTestData.CreateCustomers()).ToList();
+var largeOrders = allOrders.FindAll(OrderRules.LargeOrder);
+Console.WriteLine($"Large orders (Total >= 5000): {largeOrders.Count} of {allOrders.Count}");
+foreach (var order in largeOrders)
+    Console.WriteLine($"   {order.GetSummary()}");
+Console.WriteLine($"Same count via LINQ and extension method: {allOrders.Count(order => order.IsLargeOrder())}");
 
-Console.WriteLine("\n--- Deferred execution ---");
-var cancelledOrders = orders.GetAll().Where(o => o.Status == OrderStatus.Cancelled);
-Console.WriteLine($"Cancelled orders when the query was created: {cancelledOrders.Count()}");
-var extra = new Order(customers.GetAll().First());
-extra.AddItem(products.GetAll().First(), 1);
-extra.Cancel();
-orders.Add(extra);
-Console.WriteLine($"Cancelled orders after adding one more: {cancelledOrders.Count()}");
-
-static string Describe(Order order) =>
-    $"#{order.Number,-3} {order.Customer.Name,-18} | {order.Status,-9} | {order.Items.Count} item(s) | {order.Total,9:0.00} UAH";
+static void Try(Action action)
+{
+    try
+    {
+        action();
+        Console.WriteLine("Unexpected: operation was allowed.");
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+    {
+        Console.WriteLine($"Rejected: {ex.Message}");
+    }
+}
