@@ -1,11 +1,18 @@
 using OnlineStore.Domain.Entities;
 using OnlineStore.Domain.Payments;
+using OnlineStore.Domain.ValueObjects;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
 Console.WriteLine("=== Lab 2: Online Store (OOP) ===\n");
 
-var customer = new Customer("Olena Shevchenko", "olena.shevchenko@example.com");
+var customer = new Customer
+{
+    Name = "Olena Shevchenko",
+    Email = "olena.shevchenko@example.com",
+    Address = new Address("Kyiv", "Khreshchatyk", "22", "01001"),
+    PhoneNumber = "+380501234567"
+};
 var laptop = new Product("Laptop", 28500m);
 var mouse = new Product("Mouse", 650m);
 var cable = new Product("USB Cable", 150m);

@@ -1,21 +1,50 @@
+using OnlineStore.Domain.ValueObjects;
+
 namespace OnlineStore.Domain.Entities;
 
 public class Customer
 {
-    public Guid Id { get; } = Guid.NewGuid();
-    public string Name { get; }
-    public string Email { get; }
+    private string _name = string.Empty;
+    private string _email = string.Empty;
+    private Address _address = null!;
 
-    public Customer(string name, string email)
+    public CustomerId Id { get; } = CustomerId.New();
+
+    public required string Name
     {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new ArgumentException("Customer name cannot be empty.", nameof(name));
-        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
-            throw new ArgumentException("Customer email is not valid.", nameof(email));
+        get => _name;
+        init
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                throw new ArgumentException("Customer name cannot be empty.", nameof(value));
 
-        Name = name.Trim();
-        Email = email.Trim();
+            _name = value.Trim();
+        }
     }
+
+    public required string Email
+    {
+        get => _email;
+        init
+        {
+            if (string.IsNullOrWhiteSpace(value) || !value.Contains('@'))
+                throw new ArgumentException("Customer email is not valid.", nameof(value));
+
+            _email = value.Trim();
+        }
+    }
+
+    public required Address Address
+    {
+        get => _address;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _address = value;
+        }
+    }
+
+    public string? PhoneNumber { get; init; }
 
     public override string ToString() => $"{Name} <{Email}>";
 }
